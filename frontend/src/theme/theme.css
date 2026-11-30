@@ -180,6 +180,16 @@
 /* Terracotta styling shared by all admin workspaces */
 .admin-nav-item.active{border-color:#cf8b73;background:var(--terracotta);color:#33170f;box-shadow:inset 3px 0 #9e4f36}
 .admin-main .card{border-color:#e9d4cb}
+.admin-overview-columns{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
+.admin-units-panel{grid-column:1/-1}
+.admin-overview-mpl{min-height:240px}
+.admin-overview-mpl img{width:100%;height:100%;object-fit:fill}
+.admin-overview .admin-units-panel{overflow:hidden}
+.admin-analytics-panel{min-height:360px;overflow:visible}
+.admin-sales-detail-panel{min-height:440px}
+.admin-analytics-mpl{min-height:300px;overflow:visible}
+.admin-analytics-mpl img{width:100%;height:auto;max-height:none;object-fit:contain}
+@media(max-width:760px){.admin-overview-columns{grid-template-columns:minmax(0,1fr);grid-template-rows:auto}.admin-overview-mpl{min-height:240px}.admin-overview-mpl img{height:auto;max-height:320px}.admin-analytics-panel{min-height:300px}.admin-sales-detail-panel{min-height:360px}}
 .admin-main .btn:not(.sec2):not(.secondary):not(.danger){border-color:#b85f43;background:var(--terracotta);color:#33170f;box-shadow:0 5px 13px #b85f4320}
 .admin-main .btn:not(.sec2):not(.secondary):not(.danger):hover:not(:disabled){border-color:#a84e32;background:#d99179;color:#2d150e;box-shadow:0 7px 16px #b85f4328}
 .admin-main .btn.sec2:hover:not(:disabled),.admin-main .btn.secondary:hover:not(:disabled){border-color:#cf8b73;background:#fdf4f0;color:#713720}

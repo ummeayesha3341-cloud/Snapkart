@@ -90,8 +90,8 @@ def style_axis(axis):
     axis.set_facecolor("white")
     axis.spines[["top", "right", "left"]].set_visible(False)
     axis.spines["bottom"].set_color(GRID)
-    axis.tick_params(axis="y", length=0, colors=MUTED, labelsize=9, pad=7)
-    axis.tick_params(axis="x", length=0, colors=MUTED, labelsize=8, pad=8)
+    axis.tick_params(axis="y", length=0, colors=MUTED, labelsize=10, pad=8)
+    axis.tick_params(axis="x", length=0, colors=MUTED, labelsize=9, pad=8)
     axis.grid(axis="y", color=GRID, linewidth=0.8)
     axis.set_axisbelow(True)
 
@@ -122,11 +122,11 @@ async def sales_chart(
     values = [max(0, float(row.get("unitsSold", 0) or 0)) if metric == "units"
               else max(0, float(row.get("netSalesMinor", 0) or 0) / 100) for row in rows]
     labels = [row.get("date", "") for row in rows]
-    fig, axis = plt.subplots(figsize=(10, 3.8), layout="constrained")
+    fig, axis = plt.subplots(figsize=(13, 4.4), layout="constrained")
     fig.patch.set_facecolor("white")
     style_axis(axis)
     fig.suptitle("Units sold" if metric == "units" else f"Net sales ({currency})",
-                 x=0.08, ha="left", color=INK, fontsize=14, fontweight="bold")
+                 x=0.08, ha="left", color=INK, fontsize=16, fontweight="bold")
     if not rows or not any(values):
         axis.text(0.5, 0.55, "No paid sales in this period", transform=axis.transAxes,
                   ha="center", va="center", color=MUTED, fontsize=12)
@@ -137,13 +137,16 @@ async def sales_chart(
         return png_response(fig)
 
     x_values = list(range(len(rows)))
-    axis.bar(x_values, values, width=0.66, color=TERRACOTTA, edgecolor="none", zorder=3)
+    axis.plot(x_values, values, color=TERRACOTTA, linewidth=2.8, marker="o", markersize=5.5,
+              markerfacecolor="white", markeredgewidth=2, zorder=4)
+    axis.fill_between(x_values, values, 0, color=PEACH, alpha=0.22, zorder=2)
     axis.set_ylim(bottom=0)
     axis.yaxis.set_major_locator(MaxNLocator(nbins=5, integer=metric == "units", min_n_ticks=2))
     if metric == "revenue":
         symbol = "₹" if currency == "INR" else f"{currency} "
         axis.yaxis.set_major_formatter(lambda value, _: f"{symbol}{value:,.0f}")
     axis.set_ylabel("Units" if metric == "units" else currency, color=MUTED, fontsize=9, labelpad=10)
+    axis.set_xlabel("Date" if interval == "day" else "Reporting period", color=MUTED, fontsize=10, labelpad=10)
     stride = max(1, (len(labels) + 9) // 10)
     ticks = [i for i in range(len(labels)) if i % stride == 0 or i == len(labels)-1]
     axis.set_xticks(ticks)
@@ -175,7 +178,7 @@ async def demand_chart(
     fig, axis = plt.subplots(figsize=(10, max(3.6, 0.48*len(rows)+1.4)), layout="constrained")
     fig.patch.set_facecolor("white")
     style_axis(axis)
-    fig.suptitle("Product demand signals", x=0.08, ha="left", color=INK, fontsize=14, fontweight="bold")
+    fig.suptitle("Product demand signals", x=0.08, ha="left", color=INK, fontsize=16, fontweight="bold")
     if not rows:
         axis.text(0.5, 0.55, "No product activity in this period", transform=axis.transAxes,
                   ha="center", va="center", color=MUTED, fontsize=12)
@@ -186,15 +189,18 @@ async def demand_chart(
     carts = [max(0, int(row.get("cartAdds", 0) or 0)) for row in rows][::-1]
     scans = [max(0, int(row.get("scans", 0) or 0)) for row in rows][::-1]
     y, height = list(range(len(names))), 0.22
-    axis.barh([v-height for v in y], bought, height=height, color=TERRACOTTA, label="Purchased")
-    axis.barh(y, carts, height=height, color=PEACH, label="Cart adds")
-    axis.barh([v+height for v in y], scans, height=height, color=SAND, label="Scans")
+    purchased_bars = axis.barh([v-height for v in y], bought, height=height, color=TERRACOTTA, label="Purchased")
+    cart_bars = axis.barh(y, carts, height=height, color=PEACH, label="Cart adds")
+    scan_bars = axis.barh([v+height for v in y], scans, height=height, color=SAND, label="Scans")
     axis.set_yticks(y, names)
-    axis.tick_params(axis="y", length=0, colors=INK, labelsize=9, pad=8)
+    axis.tick_params(axis="y", length=0, colors=INK, labelsize=10, pad=8)
     axis.xaxis.set_major_locator(MaxNLocator(nbins=5, integer=True))
     axis.set_xlabel("Recorded events / units", color=MUTED, fontsize=9, labelpad=8)
-    axis.legend(loc="lower right", frameon=False, ncol=3, fontsize=8)
-    axis.set_xlim(left=0)
+    axis.legend(loc="upper right", frameon=False, ncol=3, fontsize=9)
+    for bars in (purchased_bars, cart_bars, scan_bars):
+        axis.bar_label(bars, fmt="%d", padding=3, fontsize=8, color=INK)
+    max_signal = max([*bought, *carts, *scans], default=0)
+    axis.set_xlim(0, max(1, max_signal * 1.2))
     return png_response(fig)
 
 
@@ -209,7 +215,7 @@ async def stock_chart(
     fig, axis = plt.subplots(figsize=(9, max(2.7, 0.42*len(rows)+1.2)), layout="constrained")
     fig.patch.set_facecolor("white")
     style_axis(axis)
-    fig.suptitle("Remaining stock by category", x=0.08, ha="left", color=INK, fontsize=14, fontweight="bold")
+    fig.suptitle("Remaining stock by category", x=0.08, ha="left", color=INK, fontsize=16, fontweight="bold")
     if not rows:
         axis.text(0.5, 0.55, "No active products in inventory", transform=axis.transAxes,
                   ha="center", va="center", color=MUTED, fontsize=12)
@@ -218,11 +224,11 @@ async def stock_chart(
     labels = [str(row.get("category") or "Uncategorized")[:32] for row in rows]
     units = [max(0, int(row.get("units", 0) or 0)) for row in rows]
     axis.barh(labels, units, color=TERRACOTTA, height=0.62, zorder=3)
-    axis.set_xlabel("Units remaining", color=MUTED, fontsize=9, labelpad=8)
+    axis.set_xlabel("Units remaining", color=MUTED, fontsize=10, labelpad=8)
     axis.xaxis.set_major_locator(MaxNLocator(nbins=5, integer=True))
     axis.set_xlim(left=0)
     for index, (row, value) in enumerate(zip(rows, units)):
         products = int(row.get("productCount", 0) or 0)
         axis.annotate(f"{value:,} units · {products} products", (value, index), xytext=(6, 0),
-                      textcoords="offset points", va="center", color=INK, fontsize=8)
+                      textcoords="offset points", va="center", color=INK, fontsize=9)
     return png_response(fig)
