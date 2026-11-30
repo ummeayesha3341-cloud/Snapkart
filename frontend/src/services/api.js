@@ -1,6 +1,7 @@
 // Centralized API client: base URL, auth header, JSON, timeouts, error mapping, 401 handling.
 import { supabase } from './supabase';
 const BASE=import.meta.env.VITE_API_BASE_URL||'http://localhost:3000';
+const CHART_BASE=(import.meta.env.VITE_CHART_API_URL||'').replace(/\/$/,'');
 export class ApiError extends Error{constructor(status,code,message,data){super(message);this.status=status;this.code=code;this.data=data}}
 function friendly(status,d,auth){
  const x=d?.error&&typeof d.error==='object'?d.error:d||{};const c=String(x.code||(typeof d?.error==='string'?d.error:'')).toUpperCase();
@@ -37,6 +38,22 @@ async function req(path,{method='GET',body,headers={},auth=true}={}){
 }
 const J=async(p,o)=>(await req(p,o)).data;
 export const api={
+ adminChart:async path=>{
+  if(!CHART_BASE)throw new ApiError(0,'CHARTS_NOT_CONFIGURED','Matplotlib chart service is not configured yet.');
+  const {data:{session}}=supabase?await supabase.auth.getSession():{data:{session:null}};
+  const token=session?.access_token;
+  if(!token)throw new ApiError(401,'UNAUTHORIZED','Sign in again to view admin charts.');
+  const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),30000);
+  try{
+   const response=await fetch(`${CHART_BASE}${path}`,{headers:{Authorization:`Bearer ${token}`},signal:controller.signal,cache:'no-store'});
+   if(response.status===401)window.dispatchEvent(new Event('sk:unauthorized'));
+   if(!response.ok){let message='Matplotlib could not generate this chart.';try{const body=await response.json();if(typeof body.detail==='string')message=body.detail}catch{}throw new ApiError(response.status,'CHART_RENDER',message)}
+   return await response.blob();
+  }catch(error){
+   if(error instanceof ApiError)throw error;
+   throw new ApiError(0,'CHART_NETWORK',error.name==='AbortError'?'Chart generation timed out. Please refresh.':"Can't reach the chart service. Check its Render deployment.");
+  }finally{clearTimeout(timer)}
+ },
  health:()=>J('/health',{auth:false}),
  me:()=>J('/auth/me'),
  products:(q='',page=1,limit=20,category='')=>{const p=new URLSearchParams({q,page:String(page),limit:String(limit)});if(category)p.set('category',category);return J(`/products?${p}`)},

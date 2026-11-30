@@ -97,7 +97,23 @@ npm install
 npm run dev
 ```
 
-Set only the three documented `VITE_*` frontend values in `frontend/.env.local`. Open the URL printed by Vite (normally `http://localhost:5173`). The Vite dev server binds to `127.0.0.1`; it is for local development and should not be exposed as a production website.
+Set only the documented public `VITE_*` frontend values in `frontend/.env.local`. `VITE_CHART_API_URL` points to the Matplotlib chart-rendering service; it is a public URL, not a secret. Open the URL printed by Vite (normally `http://localhost:5173`). The Vite dev server binds to `127.0.0.1`; it is for local development and should not be exposed as a production website.
+
+### Matplotlib charts
+
+The dashboard renders its sales, category-stock, and demand charts with Matplotlib in a small Python/FastAPI service. The service forwards the signed-in administrator's Supabase bearer token to the existing Fastify API; the Fastify `requireAdmin` guard (including MFA) remains the authority for all chart data. The Python service has no database credentials and does not accept chart data from unauthenticated callers.
+
+Run the chart service locally in a separate terminal:
+
+```powershell
+Set-Location python-charts
+python -m pip install -r requirements.txt
+$env:SNAPKART_API_URL = "http://127.0.0.1:3000"
+$env:CORS_ORIGIN = "http://localhost:5173"
+python -m uvicorn main:app --host 127.0.0.1 --port 8000
+```
+
+Set `VITE_CHART_API_URL=http://127.0.0.1:8000` in `frontend/.env.local` and restart Vite. On Render, create a Python Web Service from this same repository with **Root Directory** `python-charts`, **Build Command** `pip install -r requirements.txt`, and **Start Command** `uvicorn main:app --host 0.0.0.0 --port $PORT`. Configure `SNAPKART_API_URL` to the Fastify API's HTTPS URL and `CORS_ORIGIN` to the exact HTTPS frontend origin. Then set the frontend service's `VITE_CHART_API_URL` to the Python service URL and redeploy the frontend. The renderer's `/health` endpoint confirms it is online.
 
 ### 3. Authentication setup
 
@@ -116,7 +132,7 @@ Protected endpoints require `Authorization: Bearer <Supabase access token>`. The
 | Customer returns | `POST /orders/:id/returns`, `GET /orders/:id/returns` |
 | Public receipt | `GET /receipts/:token` |
 | Staff gate | `GET /staff/gate/receipts/:token`, `POST /staff/gate/receipts/:token/checks` |
-| Admin overview/analytics | `GET /admin/summary`, `GET /admin/analytics/sales`, `GET /admin/analytics/demand` |
+| Admin overview/analytics | `GET /admin/summary`, `GET /admin/analytics/sales`, `GET /admin/analytics/demand`; Matplotlib images are rendered by `python-charts` after the same authenticated API checks |
 | Admin inventory/receiving | `GET /admin/inventory`, `GET /admin/inventory/summary`, `/admin/products` create/update/adjustment/history routes, `PATCH /admin/products/:id/stock`, `/admin/stock-receipts` and receive route |
 | Admin orders/returns/staff/gate | `/admin/orders`, `/admin/returns`, `/admin/staff-access`, `/admin/gate-checks` and their action routes |
 | Monitoring | `GET /metrics` (requires a long `METRICS_TOKEN`; otherwise returns 404) |
