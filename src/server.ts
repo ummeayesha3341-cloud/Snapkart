@@ -459,24 +459,29 @@ app.get("/admin/analytics/sales", { preHandler: requireAdmin }, async (request, 
   if (start >= endExclusive || endExclusive.getTime() - start.getTime() > 367 * 86400000) return reply.code(400).send({ error: "INVALID_DATE_RANGE", message: "Choose a valid range of up to 366 days." });
   const orders = await db.order.findMany({
     where: { status: "PAID", createdAt: { gte: start, lt: endExclusive } },
-    include: { payment: true, items: true, returnRequests: { where: { status: "COMPLETED" }, select: { refundAmountMinor: true } } },
+    include: { payment: true, items: true, returnRequests: { where: { status: "COMPLETED" }, select: { refundAmountMinor: true, items: { select: { quantity: true } } } } },
   });
-  const buckets = new Map<string, { date: string; currency: string; orders: number; grossPaidMinor: number; refundMinor: number; netSalesMinor: number; simulatedGrossMinor: number; simulatedRefundMinor: number }>();
+  const buckets = new Map<string, { date: string; currency: string; orders: number; simulatedOrders: number; unitsSold: number; simulatedUnits: number; grossPaidMinor: number; refundMinor: number; netSalesMinor: number; simulatedGrossMinor: number; simulatedRefundMinor: number }>();
   for (const order of orders) {
     if (!order.payment || !["SUCCEEDED", "REFUNDED"].includes(order.payment.status)) continue;
     const date = dayBucket(order.createdAt, query.interval);
     const key = `${date}:${order.currency}`;
-    const bucket = buckets.get(key) ?? { date, currency: order.currency, orders: 0, grossPaidMinor: 0, refundMinor: 0, netSalesMinor: 0, simulatedGrossMinor: 0, simulatedRefundMinor: 0 };
+    const bucket = buckets.get(key) ?? { date, currency: order.currency, orders: 0, simulatedOrders: 0, unitsSold: 0, simulatedUnits: 0, grossPaidMinor: 0, refundMinor: 0, netSalesMinor: 0, simulatedGrossMinor: 0, simulatedRefundMinor: 0 };
     const gross = order.items.reduce((sum, item) => sum + item.unitPriceMinor * item.quantity, 0);
+    const units = order.items.reduce((sum, item) => sum + item.quantity, 0);
     const refunds = order.returnRequests.reduce((sum, item) => sum + item.refundAmountMinor, 0);
-    bucket.orders += 1;
+    const returnedUnits = order.returnRequests.reduce((sum, request) => sum + request.items.reduce((itemSum, item) => itemSum + item.quantity, 0), 0);
     if (isMockProvider(order.payment.provider)) {
       bucket.simulatedGrossMinor += gross;
       bucket.simulatedRefundMinor += refunds;
+      bucket.simulatedOrders += 1;
+      bucket.simulatedUnits += Math.max(0, units - returnedUnits);
     } else {
+      bucket.orders += 1;
       bucket.grossPaidMinor += gross;
       bucket.refundMinor += refunds;
       bucket.netSalesMinor += gross - refunds;
+      bucket.unitsSold += Math.max(0, units - returnedUnits);
     }
     buckets.set(key, bucket);
   }
@@ -619,6 +624,23 @@ app.get("/admin/inventory", { preHandler: requireAdmin }, async (request) => {
   const [items, total] = await Promise.all([db.product.findMany({ where, orderBy: [{ stock: "asc" }, { name: "asc" }], skip: (query.page - 1) * query.limit, take: query.limit }), db.product.count({ where })]);
   return { items, total, page: query.page, limit: query.limit };
 });
+app.get("/admin/inventory/summary", { preHandler: requireAdmin }, async (request) => {
+  const query = z.object({ lowStockAt: z.coerce.number().int().min(0).max(100000).default(5) }).parse(request.query);
+  const [categories, totals, lowStockCount, lowStockItems] = await Promise.all([
+    db.product.groupBy({ by: ["category"], where: { active: true }, _count: { _all: true }, _sum: { stock: true } }),
+    db.product.aggregate({ where: { active: true }, _count: { _all: true }, _sum: { stock: true } }),
+    db.product.count({ where: { active: true, stock: { lte: query.lowStockAt } } }),
+    db.product.findMany({ where: { active: true, stock: { lte: query.lowStockAt } }, select: { id: true, name: true, barcode: true, category: true, stock: true }, orderBy: [{ stock: "asc" }, { name: "asc" }], take: 50 }),
+  ]);
+  return {
+    lowStockAt: query.lowStockAt,
+    activeProducts: totals._count._all,
+    totalUnits: totals._sum.stock ?? 0,
+    lowStockCount,
+    lowStockItems,
+    categories: categories.map((row) => ({ category: row.category || "Uncategorized", productCount: row._count._all, units: row._sum.stock ?? 0 })).sort((a, b) => b.units - a.units),
+  };
+});
 app.get("/admin/products/:id/inventory-history", { preHandler: requireAdmin }, async (request, reply) => {
   const { id } = idParam.parse(request.params);
   const query = z.object({ limit: z.coerce.number().int().min(1).max(100).default(30) }).parse(request.query);
@@ -645,6 +667,21 @@ app.patch("/admin/products/:id", { preHandler: requireAdmin }, async (request, r
   const body = z.object({ barcode: z.string().trim().min(1).max(80).optional(), name: z.string().trim().min(1).max(200).optional(), description: z.string().max(2000).nullable().optional(), category: z.string().max(120).nullable().optional(), brand: z.string().max(120).nullable().optional(), supplier: z.string().max(160).nullable().optional(), priceMinor: z.number().int().positive().optional(), currency: z.string().length(3).optional(), active: z.boolean().optional() }).parse(request.body);
   const product = await db.product.update({ where: { id }, data: body });
   return { product };
+});
+app.patch("/admin/products/:id/stock", { preHandler: requireAdmin }, async (request, reply) => {
+  const { id } = idParam.parse(request.params);
+  const body = z.object({ targetStock: z.number().int().min(0).max(1000000), reason: z.string().trim().min(3).max(300) }).parse(request.body);
+  const result = await db.$transaction(async (tx) => {
+    const current = await tx.product.findUnique({ where: { id }, select: { id: true, stock: true } });
+    if (!current) return null;
+    const delta = body.targetStock - current.stock;
+    if (!delta) return { stock: current.stock, unchanged: true };
+    const updated = await tx.product.update({ where: { id }, data: { stock: body.targetStock }, select: { stock: true } });
+    await tx.inventoryAdjustment.create({ data: { productId: id, adminUserId: request.user.id, movementType: "MANUAL_ADJUSTMENT", delta, resultingStock: updated.stock, reason: body.reason } });
+    return { stock: updated.stock, unchanged: false };
+  }, { isolationLevel: "Serializable" });
+  if (!result) return reply.code(404).send({ error: "PRODUCT_NOT_FOUND" });
+  return { productId: id, ...result };
 });
 app.post("/admin/products/:id/inventory-adjustments", { preHandler: requireAdmin }, async (request, reply) => {
   const { id } = idParam.parse(request.params);
