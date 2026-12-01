@@ -13,6 +13,7 @@ import AdminOverview from './AdminOverview';
 const moneyValue=p=>(Number(p.priceMinor||0)/100).toFixed(2);
 const number=n=>new Intl.NumberFormat('en-IN').format(n||0);
 const blankProduct={barcode:'',name:'',description:'',category:'',brand:'',supplier:'',price:'',stock:'0',currency:'INR'};
+const ORDER_PAGE_SIZE=100;
 
 export default function Admin(){
  const {notify,logout,user}=useApp(),navigate=useNavigate();
@@ -24,7 +25,7 @@ export default function Admin(){
 
  const loadSummary=useCallback(async()=>{try{setSummary(await api.adminSummary());setSummaryError('')}catch(e){setSummaryError(e.message)}},[]);
  const loadProducts=useCallback(async()=>{setLoadingProducts(true);try{const d=await api.adminInventory(query,lowOnly?restockThreshold:undefined,inventoryPage,50);setProducts(d.items||[]);setTotal(d.total||0)}catch(e){notify(e.message,true)}finally{setLoadingProducts(false)}},[query,lowOnly,restockThreshold,inventoryPage,notify]);
- const loadOrders=useCallback(async(page=orderPage,status=orderStatus)=>{setLoadingOrders(true);try{const d=await api.adminOrders(page,20,status);setOrders(d.items||[]);setOrderTotal(d.total||0);setOrderPage(d.page||page)}catch(e){notify(e.message,true)}finally{setLoadingOrders(false)}},[orderPage,orderStatus,notify]);
+ const loadOrders=useCallback(async(page=orderPage,status=orderStatus)=>{setLoadingOrders(true);try{const d=await api.adminOrders(page,ORDER_PAGE_SIZE,status);setOrders(d.items||[]);setOrderTotal(d.total||0);setOrderPage(d.page||page)}catch(e){notify(e.message,true)}finally{setLoadingOrders(false)}},[orderPage,orderStatus,notify]);
  useEffect(()=>{loadSummary()},[loadSummary]);
  useEffect(()=>{localStorage.setItem('sk_low_stock_threshold',String(restockThreshold))},[restockThreshold]);
  useEffect(()=>{const timer=setTimeout(loadProducts,250);return()=>clearTimeout(timer)},[loadProducts]);
@@ -73,15 +74,21 @@ export default function Admin(){
    </tbody></table><div className="admin-inventory-pagination"><button type="button" disabled={inventoryPage<=1||loadingProducts} onClick={()=>setInventoryPage(page=>page-1)}>Previous</button><span>Page {inventoryPage} of {Math.max(1,Math.ceil(total/50))} · {number(total)} products</span><button type="button" disabled={inventoryPage*50>=total||loadingProducts} onClick={()=>setInventoryPage(page=>page+1)}>Next</button></div></div>}
   </section>}
   {tab==='receiving'&&<AdminReceiving onInventoryChanged={async()=>{await Promise.all([loadProducts(),loadSummary()])}}/>}
-  {tab==='orders'&&<section>
-   <div className="row sp" style={{marginBottom:12}}><h2 className="h1">Orders</h2><select className="inp" aria-label="Filter order status" style={{width:'auto'}} value={orderStatus} onChange={e=>setOrderStatus(e.target.value)}><option value="">All statuses</option><option value="PAID">Paid</option><option value="PENDING_PAYMENT">Pending payment</option><option value="PAYMENT_FAILED">Payment failed</option><option value="CANCELLED">Cancelled</option></select></div>
-   {loadingOrders&&!orders.length?<p className="mut">Loading orders…</p>:!orders.length?<div className="card"><p className="mut">No orders found.</p></div>:<div className="gap">{orders.map(o=><article className="card gap" key={o.id}>
-    <div className="row sp"><div><h3 className="h2">{shortId(o.id)}</h3><p className="mut">{when(o.createdAt)}</p></div><StatusBadge s={String(o.payment?.provider||'').startsWith('mock_')?'SIMULATED':o.payment?.provider==='mock'?'NOT_COLLECTED':o.payment?.status||o.status}/></div>
-    <p><strong>{clean(o.user?.name)}</strong><br/><span className="mut">{clean(o.user?.email)}</span></p>
-    <div className="row sp"><span className="mut">{o.items?.reduce((n,i)=>n+i.quantity,0)||0} items</span><Price minor={o.subtotalMinor} cur={o.currency}/></div>
-    {o.payment?.provider==='cash_on_delivery'&&o.payment.status==='PENDING'&&<Button variant="sec2" loading={saving} onClick={()=>collectCash(o.id)}>Mark cash received</Button>}
-   </article>)}</div>}
-   <div className="row sp" style={{marginTop:14}}><Button variant="sec2" disabled={orderPage<=1||loadingOrders} onClick={()=>loadOrders(orderPage-1)}>Previous</Button><span className="mut">Page {orderPage} · {orderTotal} orders</span><Button variant="sec2" disabled={orderPage*20>=orderTotal||loadingOrders} onClick={()=>loadOrders(orderPage+1)}>Next</Button></div>
+  {tab==='orders'&&<section className="admin-orders-page">
+   <div className="admin-orders-heading"><div><h2 className="h1">Orders <span className="mut">({number(orderTotal)})</span></h2><p className="mut">All orders, newest first</p></div><label className="field"><span>Filter status</span><select className="inp" aria-label="Filter order status" value={orderStatus} onChange={e=>{setOrderStatus(e.target.value);setOrderPage(1)}}><option value="">All statuses</option><option value="PAID">Paid</option><option value="PENDING_PAYMENT">Pending payment</option><option value="PAYMENT_FAILED">Payment failed</option><option value="CANCELLED">Cancelled</option></select></label></div>
+   {loadingOrders&&!orders.length?<p className="mut">Loading orders…</p>:!orders.length?<div className="card"><p className="mut">No orders found.</p></div>:<div className="admin-table-scroll admin-orders-scroll"><table className="admin-orders-table"><thead><tr><th>Order ID</th><th>Date</th><th>Customer</th><th>Items</th><th>Payment</th><th>Status</th><th>Total</th><th>Action</th></tr></thead><tbody>
+    {orders.map(o=><tr key={o.id}>
+     <td><strong>{shortId(o.id)}</strong></td>
+     <td>{when(o.createdAt)}</td>
+     <td className="admin-order-customer"><strong>{clean(o.user?.name)||'Customer'}</strong><small>{clean(o.user?.email)}</small></td>
+     <td>{number(o.items?.reduce((n,i)=>n+i.quantity,0)||0)}</td>
+     <td>{o.payment?.provider==='cash_on_delivery'?'Cash':String(o.payment?.provider||'').startsWith('mock_')?`Test ${o.payment.provider.slice(5)}`:o.payment?.provider||'—'}</td>
+     <td><StatusBadge s={String(o.payment?.provider||'').startsWith('mock_')?'SIMULATED':o.payment?.provider==='mock'?'NOT_COLLECTED':o.payment?.status||o.status}/></td>
+     <td><Price minor={o.subtotalMinor} cur={o.currency}/></td>
+     <td>{o.payment?.provider==='cash_on_delivery'&&o.payment.status==='PENDING'?<button className="admin-order-action" type="button" disabled={saving} onClick={()=>collectCash(o.id)}>Mark received</button>:<span className="mut">—</span>}</td>
+    </tr>)}
+   </tbody></table></div>}
+   <div className="admin-orders-pagination"><span className="mut">Showing {orderTotal?number((orderPage-1)*ORDER_PAGE_SIZE+1):'0'}–{number(Math.min(orderPage*ORDER_PAGE_SIZE,orderTotal))} of {number(orderTotal)} orders · Page {orderPage} of {Math.max(1,Math.ceil(orderTotal/ORDER_PAGE_SIZE))}</span><div><button type="button" disabled={orderPage<=1||loadingOrders} onClick={()=>loadOrders(orderPage-1)}>Previous</button><button type="button" disabled={orderPage*ORDER_PAGE_SIZE>=orderTotal||loadingOrders} onClick={()=>loadOrders(orderPage+1)}>Next</button></div></div>
   </section>}
   {tab==='analytics'&&<AdminAnalytics/>}
   {tab==='returns'&&<AdminReturns/>}
